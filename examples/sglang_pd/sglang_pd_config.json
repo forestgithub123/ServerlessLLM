@@ -1,0 +1,40 @@
+{
+    "model": "facebook/opt-1.3b",
+    "backend": "sglang",
+    "num_gpus": 1,
+    "enable_pd": true,
+    "pd_config": {
+        "enabled": true,
+        "transfer_backend": "mooncake_tcp",
+        "bootstrap_port_base": 8998,
+        "metrics_window_s": 10
+    },
+    "auto_scaling_config": {
+        "metric": "concurrency",
+        "policy": "concurrency",
+        "target": 2,
+        "min_instances": 1,
+        "max_instances": 4,
+        "keep_alive": 10,
+        "prefill": {
+            "target": 2,
+            "min_instances": 1,
+            "max_instances": 4
+        },
+        "decode": {
+            "target": 2,
+            "min_instances": 1,
+            "max_instances": 4
+        },
+        "convertible": {
+            "min_instances": 0,
+            "max_instances": 0
+        }
+    },
+    "backend_config": {
+        "pretrained_model_name_or_path": "facebook/opt-1.3b",
+        "torch_dtype": "float16",
+        "tp_size": 1,
+        "trust_remote_code": true
+    }
+}

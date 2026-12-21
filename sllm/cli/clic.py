@@ -37,7 +37,10 @@ def cli():
     help="Model name from HuggingFace model hub (required if not specified in config file)",
 )
 @click.option("--config", help="Path to configuration file")
-@click.option("--backend", help="Backend framework (e.g., vllm, transformers)")
+@click.option(
+    "--backend",
+    help="Backend framework (e.g., vllm, transformers, sglang, dummy)",
+)
 @click.option(
     "--num-gpus", type=int, help="Number of GPUs to use for the model"
 )
@@ -65,6 +68,16 @@ def cli():
     "--precision",
     help="Model precision for quantization (e.g., int8, fp4, nf4)",
 )
+@click.option(
+    "--enable-pd",
+    is_flag=True,
+    default=False,
+    help="Enable Prefill-Decode disaggregation for the SGLang backend.",
+)
+@click.option(
+    "--pd-transfer-backend",
+    help="SGLang PD transfer backend (mooncake, mooncake_tcp, nixl, fake).",
+)
 def deploy(
     model,
     config,
@@ -76,6 +89,8 @@ def deploy(
     lora_adapters,
     enable_lora,
     precision,
+    enable_pd,
+    pd_transfer_backend,
 ):
     """Deploy a model using a config file or model name.
 
@@ -115,6 +130,8 @@ def deploy(
         lora_adapters=adapters_dict,
         enable_lora=enable_lora,
         precision=precision,
+        enable_pd=enable_pd if enable_pd else None,
+        pd_transfer_backend=pd_transfer_backend,
     )
 
 

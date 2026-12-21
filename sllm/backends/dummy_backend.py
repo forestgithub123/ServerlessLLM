@@ -40,6 +40,10 @@ class DummyBackend(SllmBackend):
         logger = init_logger(__name__)
         logger.info(msg)
 
+    async def encode(self, request_data):
+        self.log("Not implemented")
+        raise NotImplementedError
+
     async def generate(self, request_data):
         model_name = request_data.get("model", "dummy-model")
         messages = request_data.get("messages", [])

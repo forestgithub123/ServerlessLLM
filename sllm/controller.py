@@ -25,7 +25,7 @@ import ray
 
 from sllm.fine_tuning_job_store import FineTuningJobStore
 from sllm.logger import init_logger
-from sllm.routers import MigrationRouter, RoundRobinRouter
+from sllm.routers import MigrationRouter, PDRouter, RoundRobinRouter
 from sllm.schedulers import FcfsScheduler, StorageAwareScheduler
 from sllm.store_manager import StoreManager
 
@@ -147,7 +147,24 @@ class SllmController:
             "num_cpus": 1,
             "num_gpus": model_config.get("num_gpus", 0),
         }
-        request_router = self.router_cls.options(
+        pd_config = model_config.get("pd_config") or backend_config.get(
+            "pd_config"
+        )
+        enable_pd = bool(
+            model_config.get("enable_pd")
+            or (pd_config or {}).get("enabled")
+            or router_config.get("enable_pd")
+        )
+        if enable_pd:
+            router_config = dict(router_config)
+            merged_pd = dict(pd_config or {})
+            merged_pd["enabled"] = True
+            router_config["pd_config"] = merged_pd
+            router_cls = ray.remote(PDRouter)
+        else:
+            router_cls = self.router_cls
+
+        request_router = router_cls.options(
             name=model_name,
             namespace="models",
             num_cpus=1,
