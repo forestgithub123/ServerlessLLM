@@ -244,7 +244,7 @@ Below is a description of all the fields in config.json.
 | Field | Description |
 | ----- | ----------- |
 | model | HuggingFace model name, used to identify model instance. |
-| backend | Inference engine, supports `transformers` and `vllm`. |
+| backend | Inference engine, supports `transformers`, `vllm`, `sglang`, and `dummy`. |
 | num_gpus | Number of GPUs used to deploy a model instance. |
 | auto_scaling_config | Config about auto scaling. |
 | auto_scaling_config.metric | Metric used to decide whether to scale up or down. |

@@ -72,6 +72,11 @@ class InstanceHandle:
     backend_instance: Optional[ray.actor.ActorHandle] = None
     ready: bool = False
     concurrency: int = 0
+    role: str = "monolithic"
+    convertible: bool = False
+    bootstrap_host: Optional[str] = None
+    bootstrap_port: Optional[int] = None
+    inflight_tokens: int = 0
 
     lock: asyncio.Lock = asyncio.Lock()
 
@@ -93,9 +98,11 @@ class InstanceHandle:
 
     async def get_status(self):
         async with self.lock:
-            return InstanceStatus(
+            status = InstanceStatus(
                 self.instance_id,
                 self.node_id,
                 self.num_gpu,
                 self.concurrency,
             )
+            status.num_current_tokens = self.inflight_tokens
+            return status

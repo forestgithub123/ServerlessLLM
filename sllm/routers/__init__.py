@@ -16,7 +16,8 @@
 #  limitations under the license.                                              #
 # ---------------------------------------------------------------------------- #
 from .migration_router import MigrationRouter
+from .pd_router import PDRouter
 from .roundrobin_router import RoundRobinRouter
 from .router_utils import SllmRouter
 
-__all__ = ["SllmRouter", "RoundRobinRouter", "MigrationRouter"]
+__all__ = ["SllmRouter", "RoundRobinRouter", "MigrationRouter", "PDRouter"]

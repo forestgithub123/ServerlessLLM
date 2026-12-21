@@ -118,6 +118,8 @@ def deploy_model(
     enable_lora=None,
     lora_adapters=None,
     precision=None,
+    enable_pd=None,
+    pd_transfer_backend=None,
 ):
     default_config_path = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "default_config.json")
@@ -240,6 +242,16 @@ def deploy_model(
         )
     if precision:
         config_data.setdefault("backend_config", {})["precision"] = precision
+    if enable_pd is not None:
+        config_data["enable_pd"] = bool(enable_pd)
+        config_data.setdefault("pd_config", {})["enabled"] = bool(enable_pd)
+    if pd_transfer_backend:
+        config_data.setdefault("pd_config", {})["transfer_backend"] = (
+            pd_transfer_backend
+        )
+        config_data.setdefault("backend_config", {})[
+            "disaggregation_transfer_backend"
+        ] = pd_transfer_backend
 
     base_url = os.getenv("LLM_SERVER_URL", "http://127.0.0.1:8343")
     url = f"{base_url.rstrip('/')}/register"

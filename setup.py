@@ -55,6 +55,7 @@ install_requires_worker = fetch_requirements("requirements-worker.txt")
 extras = {}
 extras["test"] = install_requires_worker + ["pytest", "pytest-asyncio"]
 extras["worker"] = install_requires_worker
+extras["sglang"] = ["sglang==1.0.1"]
 
 sys.path.append(Path.cwd().as_posix())
 
@@ -68,6 +69,9 @@ setup(
     entry_points={
         "console_scripts": [
             "sllm = sllm.cli.clic:cli",
+        ],
+        "sglang.srt.plugins": [
+            "sllm_serverless_llm_loader = sllm.backends.sglang_plugin:register",
         ],
     },
     include_package_data=True,

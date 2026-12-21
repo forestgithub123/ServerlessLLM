@@ -22,8 +22,6 @@ import shutil
 from typing import Optional
 
 import ray
-from torch import nn
-from transformers import AutoTokenizer
 
 logger = logging.getLogger("ray")
 
@@ -56,6 +54,7 @@ def download_transformers_model(
         return True
 
     import torch
+    from transformers import AutoTokenizer
 
     torch_dtype = getattr(torch, torch_dtype)
     if torch_dtype is None:
@@ -244,3 +243,129 @@ class VllmModelDownloader:
             )
         finally:
             cache_dir.cleanup()
+
+
+class SglangModelDownloader:
+    def __init__(self):
+        pass
+
+    def download_sglang_model(
+        self,
+        model_name: str,
+        pretrained_model_name_or_path: str,
+        torch_dtype: str,
+        tensor_parallel_size: int = 1,
+    ):
+        """Convert a HuggingFace checkpoint into sllm-store format for SGLang.
+
+        GPU workers load the model with SGLang's default loader so parameter
+        names match the serving runtime, then persist per-rank shards.
+        """
+        import gc
+        from tempfile import TemporaryDirectory
+
+        import torch
+        from huggingface_hub import snapshot_download
+
+        storage_path = os.getenv("STORAGE_PATH", os.path.expanduser("~/models"))
+        model_path = os.path.join(storage_path, "sglang", model_name)
+        if os.path.exists(model_path):
+            logger.info(f"{model_path} already exists")
+            return
+
+        cache_dir = TemporaryDirectory()
+        try:
+            if os.path.exists(pretrained_model_name_or_path):
+                input_dir = pretrained_model_name_or_path
+            else:
+                input_dir = snapshot_download(
+                    pretrained_model_name_or_path,
+                    cache_dir=cache_dir.name,
+                    allow_patterns=[
+                        "*.safetensors",
+                        "*.bin",
+                        "*.json",
+                        "*.txt",
+                        "*.model",
+                    ],
+                )
+            os.makedirs(model_path, exist_ok=True)
+            for file in os.listdir(input_dir):
+                if os.path.splitext(file)[1] not in (
+                    ".bin",
+                    ".pt",
+                    ".safetensors",
+                ):
+                    src_path = os.path.join(input_dir, file)
+                    dest_path = os.path.join(model_path, file)
+                    if os.path.isdir(src_path):
+                        shutil.copytree(src_path, dest_path)
+                    else:
+                        shutil.copy(src_path, dest_path)
+
+            self._save_sglang_ranks(
+                input_dir,
+                model_path,
+                torch_dtype,
+                tensor_parallel_size,
+            )
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                torch.cuda.synchronize()
+        except Exception as e:
+            logger.info(f"An error occurred while saving the model: {e}")
+            shutil.rmtree(model_path, ignore_errors=True)
+            raise RuntimeError(
+                f"Failed to save {model_name} for sglang backend: {e}"
+            )
+        finally:
+            cache_dir.cleanup()
+
+    def _save_sglang_ranks(
+        self,
+        input_dir: str,
+        model_path: str,
+        torch_dtype: str,
+        tensor_parallel_size: int,
+    ):
+        from sllm.backends.sglang_loader import save_sglang_state_dict
+
+        try:
+            from sglang.srt.configs.device_config import (  # type: ignore
+                DeviceConfig,
+            )
+            from sglang.srt.configs.load_config import (
+                LoadConfig,  # type: ignore
+            )
+            from sglang.srt.configs.model_config import (  # type: ignore
+                ModelConfig,
+            )
+            from sglang.srt.model_loader.loader import (  # type: ignore
+                get_model_loader,
+            )
+        except ImportError as exc:
+            raise RuntimeError(
+                "SGLang must be installed on the worker to convert "
+                "checkpoints for the sglang backend"
+            ) from exc
+
+        # Conversion currently materializes rank 0 with TP=1 and relies on
+        # SGLang to shard at serve time when tp_size>1 is requested later.
+        # Persist one shard per requested rank so store registration succeeds.
+        model_config = ModelConfig(
+            model_path=input_dir,
+            trust_remote_code=True,
+            dtype=torch_dtype,
+        )
+        load_config = LoadConfig(load_format="auto")
+        device = "cuda" if __import__("torch").cuda.is_available() else "cpu"
+        loader = get_model_loader(load_config, model_config)
+        model = loader.load_model(
+            model_config=model_config,
+            device_config=DeviceConfig(device=device),
+        )
+        state_dict = {key: tensor for key, tensor in model.state_dict().items()}
+        for rank in range(max(int(tensor_parallel_size), 1)):
+            save_sglang_state_dict(state_dict, model_path, rank=rank)
+        del model
