@@ -175,3 +175,70 @@ async def test_encode_not_implemented(fake_sglang, backend_config):
         await backend.init_backend()
     result = await backend.encode({"input": ["hi"]})
     assert "error" in result
+
+
+class _FakeTokenizer:
+    def __init__(self, chat_template=None):
+        self.chat_template = chat_template
+        self.applied = None
+
+    def apply_chat_template(
+        self, messages, tokenize=False, add_generation_prompt=True
+    ):
+        self.applied = {
+            "messages": messages,
+            "tokenize": tokenize,
+            "add_generation_prompt": add_generation_prompt,
+        }
+        parts = [f"{m['role']}:{m['content']}" for m in messages]
+        return "|".join(parts) + "|assistant:"
+
+
+def _backend_for_prompt(backend_config, tokenizer=None):
+    backend = SglangBackend("test-model", backend_config)
+    engine = FakeEngine()
+    if tokenizer is not None:
+        engine.tokenizer_manager = types.SimpleNamespace(tokenizer=tokenizer)
+    backend.engine = engine
+    return backend
+
+
+def test_build_prompt_passthrough(backend_config):
+    backend = _backend_for_prompt(backend_config)
+    request = {
+        "prompt": "plain text",
+        "messages": [{"role": "user", "content": "x"}],
+    }
+    assert backend._build_prompt(request) == "plain text"
+    assert "prompt" not in request
+
+
+def test_build_prompt_chat_template(backend_config):
+    tokenizer = _FakeTokenizer(chat_template="{{ messages }}")
+    backend = _backend_for_prompt(backend_config, tokenizer)
+    prompt = backend._build_prompt(
+        {
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "hi"},
+            ]
+        }
+    )
+    assert prompt == "user:hello|assistant:hi|assistant:"
+    assert tokenizer.applied["tokenize"] is False
+    assert tokenizer.applied["add_generation_prompt"] is True
+
+
+def test_build_prompt_base_model_no_role_prefix(backend_config):
+    backend = _backend_for_prompt(backend_config)
+    prompt = backend._build_prompt(
+        {
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "world"},
+            ]
+        }
+    )
+    assert prompt == "hello\nworld"
+    assert "user:" not in prompt
+    assert "assistant:" not in prompt
