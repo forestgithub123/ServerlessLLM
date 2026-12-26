@@ -25,6 +25,12 @@ TensorWriter::~TensorWriter() {}
 
 uint64_t TensorWriter::writeRecord(const char* data, size_t size) {
   if (partition_idx_ == -1 || partition_size_ + size > kPartitionMaxSize) {
+    // finish the previous partition: its tail is padded for O_DIRECT, and the
+    // padding counts towards the offsets of the tensors in later partitions,
+    // because the reader concatenates the partition files in order
+    if (buffer_) {
+      offset_ += buffer_->flush();
+    }
     // create a new partition
     partition_idx_++;
     partition_size_ = 0;

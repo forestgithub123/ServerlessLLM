@@ -20,11 +20,16 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstring>
 #include <iostream>
 
 AlignedBuffer::AlignedBuffer(const std::string& filename)
-    : fd_(-1), buf_size_(kBufferSize), buf_pos_(0), file_offset_(0) {
+    : fd_(-1),
+      buf_size_(kBufferSize),
+      buf_pos_(0),
+      file_offset_(0),
+      flushed_(false) {
   fd_ = open(filename.c_str(), O_WRONLY | O_CREAT | O_DIRECT, 0644);
   if (fd_ < 0) {
     std::cerr << "Failed to open file " << filename << std::endl;
@@ -34,9 +39,7 @@ AlignedBuffer::AlignedBuffer(const std::string& filename)
 
 AlignedBuffer::~AlignedBuffer() {
   // if the buffer is not written to file, write it to file
-  if (buffer_ && buf_pos_) {
-    pwrite(fd_, buffer_, buf_pos_, file_offset_);
-  }
+  flush();
   if (buffer_) {
     free(buffer_);
   }
@@ -110,4 +113,38 @@ size_t AlignedBuffer::writePadding(size_t padding_size) {
     file_offset_ += buf_size_;
   }
   return padding_size;
+}
+
+size_t AlignedBuffer::flush() {
+  if (flushed_) {
+    return 0;
+  }
+  flushed_ = true;
+  size_t padding = 0;
+  // if the buffer is not written to file, write it to file
+  if (buffer_ && buf_pos_ && fd_ >= 0) {
+    // O_DIRECT requires the write size to be a multiple of the block size.
+    // The tail of the file is usually not aligned, so pad it with zeros up to
+    // the next multiple of kAlignment before writing. The padding is stored
+    // after the last tensor, so tensor offsets and sizes stay unchanged.
+    size_t aligned_pos = (buf_pos_ + kAlignment - 1) / kAlignment * kAlignment;
+    if (aligned_pos > buf_size_) {
+      aligned_pos = buf_size_;
+    }
+    padding = aligned_pos - buf_pos_;
+    if (padding > 0) {
+      memset(static_cast<char*>(buffer_) + buf_pos_, 0, padding);
+    }
+    ssize_t ret = pwrite(fd_, buffer_, aligned_pos, file_offset_);
+    if (ret < 0 || static_cast<size_t>(ret) != aligned_pos) {
+      std::cerr << "Failed to write tail to file, ret: " << ret
+                << " errno: " << errno << " (" << strerror(errno) << ")"
+                << " size: " << buf_pos_ << " aligned size: " << aligned_pos
+                << std::endl;
+      padding = 0;
+    }
+    file_offset_ += aligned_pos;
+    buf_pos_ = 0;
+  }
+  return padding;
 }

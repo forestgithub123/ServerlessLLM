@@ -329,6 +329,8 @@ class SglangModelDownloader:
         torch_dtype: str,
         tensor_parallel_size: int,
     ):
+        import socket
+
         from sllm.backends.sglang_loader import save_sglang_state_dict
 
         try:
@@ -341,25 +343,56 @@ class SglangModelDownloader:
             from sglang.srt.configs.model_config import (  # type: ignore
                 ModelConfig,
             )
+            from sglang.srt.distributed.bootstrap import (  # type: ignore
+                init_parallel_runtime,
+            )
             from sglang.srt.model_loader.loader import (  # type: ignore
                 get_model_loader,
             )
+            from sglang.srt.runtime_context import (  # type: ignore
+                SpawnRanks,
+                publish,
+            )
+            from sglang.srt.server_args import ServerArgs  # type: ignore
         except ImportError as exc:
             raise RuntimeError(
                 "SGLang must be installed on the worker to convert "
                 "checkpoints for the sglang backend"
             ) from exc
 
-        # Conversion currently materializes rank 0 with TP=1 and relies on
-        # SGLang to shard at serve time when tp_size>1 is requested later.
-        # Persist one shard per requested rank so store registration succeeds.
+        # SGLang 1.0 requires published parallel config + process groups
+        # before constructing models (pp_group / tp_group). Conversion is
+        # single-process TP=1; shards are duplicated per requested rank.
+        device = "cuda" if __import__("torch").cuda.is_available() else "cpu"
+        server_args = ServerArgs(
+            model_path=input_dir,
+            tp_size=1,
+            trust_remote_code=True,
+            dtype=torch_dtype,
+            mem_fraction_static=0.2,
+            disable_cuda_graph=True,
+            log_level="error",
+            base_gpu_id=0,
+        )
+        publish(
+            server_args,
+            role="scheduler",
+            ranks=SpawnRanks(world_rank=0, dp_rank=0, gpu_id=0),
+        )
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        dist_port = sock.getsockname()[1]
+        sock.close()
+        init_parallel_runtime(
+            server_args=server_args, device=device, dist_port=dist_port
+        )
+
         model_config = ModelConfig(
             model_path=input_dir,
             trust_remote_code=True,
             dtype=torch_dtype,
         )
         load_config = LoadConfig(load_format="auto")
-        device = "cuda" if __import__("torch").cuda.is_available() else "cpu"
         loader = get_model_loader(load_config, model_config)
         model = loader.load_model(
             model_config=model_config,

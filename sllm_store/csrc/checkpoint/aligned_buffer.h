@@ -30,6 +30,9 @@ class AlignedBuffer {
 
   size_t writeData(const void* data, size_t size);
   size_t writePadding(size_t padding_size);
+  // Write the remaining buffered data, padded to kAlignment for O_DIRECT.
+  // Returns the number of padding bytes written. Safe to call more than once.
+  size_t flush();
 
  private:
   int fd_;
@@ -37,4 +40,5 @@ class AlignedBuffer {
   size_t buf_pos_;
   size_t file_offset_;
   void* buffer_;
+  bool flushed_;
 };

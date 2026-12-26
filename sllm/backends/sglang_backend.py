@@ -223,16 +223,65 @@ class SglangBackend(SllmBackend):
             self.engine = sgl.Engine(**self.engine_kwargs)
             self.status = BackendStatus.RUNNING
 
+    def _get_tokenizer(self) -> Optional[Any]:
+        """Return the tokenizer used by the running SGLang engine, if any."""
+        engine = self.engine
+        if engine is None:
+            return None
+        tokenizer_manager = getattr(engine, "tokenizer_manager", None)
+        tokenizer = getattr(tokenizer_manager, "tokenizer", None)
+        if tokenizer is None:
+            tokenizer = getattr(engine, "tokenizer", None)
+        return tokenizer
+
     def _build_prompt(self, request_data: Dict[str, Any]) -> str:
-        if request_data.get("prompt"):
+        # A plain prompt is passed through unchanged.
+        if request_data.get("prompt") is not None:
             return request_data.pop("prompt")
-        messages = request_data.pop("messages", [])
+        request_data.pop("prompt", None)
+        messages = request_data.pop("messages", []) or []
+
+        def _content_to_text(content: Any) -> str:
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                # OpenAI-style content parts: keep the text parts only.
+                return "".join(
+                    part.get("text", "")
+                    for part in content
+                    if isinstance(part, dict)
+                    and part.get("type", "text") == "text"
+                )
+            return "" if content is None else str(content)
+
+        # Chat models: use the model's own chat template.
+        tokenizer = self._get_tokenizer()
+        if tokenizer is not None and getattr(tokenizer, "chat_template", None):
+            try:
+                normalized = [
+                    {**m, "content": _content_to_text(m.get("content"))}
+                    for m in messages
+                    if isinstance(m, dict)
+                ]
+                return tokenizer.apply_chat_template(
+                    normalized,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to apply chat template, falling back to plain "
+                    "message contents: %s",
+                    exc,
+                )
+
+        # Base (non-chat) models: join the message contents only. Adding a
+        # "role:" prefix makes completion models repeat the "role: text"
+        # pattern instead of continuing the user's text.
         return "\n".join(
-            [
-                f"{message['role']}: {message['content']}"
-                for message in messages
-                if "content" in message
-            ]
+            _content_to_text(message.get("content"))
+            for message in messages
+            if isinstance(message, dict) and message.get("content") is not None
         )
 
     def _sampling_params(self, request_data: Dict[str, Any]) -> Dict[str, Any]:
