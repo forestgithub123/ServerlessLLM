@@ -16,8 +16,8 @@ Prefill-Decode (PD) disaggregation control plane that TokenScale will build on.
 - Optional PD mode that deploys separate prefill and decode instance pools and
   coordinates SGLang bootstrap metadata (`bootstrap_host`, `bootstrap_port`,
   `bootstrap_room`).
-- Role, routing, autoscaling, and per-stage metrics hooks for the next
-  TokenScale phase (Token Velocity + convertible decoders).
+- Opt-in TokenScale Token Velocity autoscaling and convertible decoder
+  routing. See `docs/features/tokenscale_zh.md`.
 
 Existing `vllm`, `transformers`, and `dummy` backends keep their current
 behavior. PD is opt-in per model.
@@ -155,27 +155,19 @@ inside ServerlessLLM's Ray control plane.
 | `decode` | `decode` | Token generation after KV receive |
 | `convertible` | `null` | TokenScale convertible decoder placeholder |
 
-Convertible instances are launched as unified engines so a later TokenScale
-router can send them prefill work without inventing a new role. The current
-`PDRouter.select_pd_pair` hook leaves convertibles unused until that policy
-lands.
+Convertible instances are launched as unified engines. They stay unused
+while `policy` is `concurrency`. With `policy: token_velocity`, TokenScale
+can send an overloaded request to a convertible instance so that instance
+runs prefill and decode locally.
 
-## TokenScale integration hooks
+## TokenScale
 
-These surfaces are stable for the next phase:
-
-| Hook | Location | TokenScale use |
-| --- | --- | --- |
-| Instance role | `InstanceHandle.role`, `SglangBackend.get_status()` | Prefill / decode / convertible accounting |
-| Dual-pool scaler | `sllm.pd.autoscaler.pd_auto_scaler` | Replace with Token Velocity formulas |
-| Pair selection | `PDRouter.select_pd_pair` | Algorithm 1 (TTFT SLO, then convertible) |
-| Stage metrics | `PDRouter.get_pd_metrics()` / `get_autoscaling_metrics()` | `λ`, `V_P`, `V_D`, KV timings |
-| Per-request metrics | response `sllm_metrics` | input/output tokens, prefill/decode timestamps |
-| Convertible pool | `auto_scaling_config.convertible` | Convertible decoder quota |
-
-`policy: "token_velocity"` currently sizes pools from observed token rates
-with the same min/max clamps. It is a metrics-consuming stub, not the full
-TokenScale controller.
+TokenScale is opt-in. Keep `"policy": "concurrency"` for the original PD
+autoscaler. Set `"policy": "token_velocity"` and provide a measured
+`capacity_profile` to enable Token Velocity sizing, burst detection, and
+convertible routing. The Chinese operator guide is
+`docs/features/tokenscale_zh.md`. Query live PD metrics with
+`GET /v1/pd_metrics?model=<name>`.
 
 ## GPU verification checklist
 
@@ -201,4 +193,7 @@ On a GPU node with SGLang 1.0.1 and `sllm-store`:
 - Live migration (`resume_kv_cache`) is not a PD KV transfer path.
 - `sgl-router` is not launched; ServerlessLLM's `PDRouter` owns request
   fan-out.
-- Convertible decoder role switching is represented but not actuated.
+- Token Velocity numbers in the example profile are placeholders and must
+  be measured on the target model and GPU.
+- Convertible routing, scale-up under burst, and output correctness still
+  need GPU verification.

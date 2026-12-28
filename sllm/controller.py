@@ -295,6 +295,18 @@ class SllmController:
         async with self.metadata_lock:
             return self.registered_models
 
+    async def get_pd_metrics(self, model_name: str):
+        async with self.metadata_lock:
+            router = self.request_routers.get(model_name)
+        if router is None:
+            return {"error": f"Model {model_name} is not registered"}
+        getter = getattr(router, "get_pd_metrics", None)
+        if getter is None:
+            return {
+                "error": f"Model {model_name} is not using the PD router"
+            }
+        return await getter.remote()
+
     async def status(self):
         """
         Returns the status of all registered models in OpenAI-compliant format.
