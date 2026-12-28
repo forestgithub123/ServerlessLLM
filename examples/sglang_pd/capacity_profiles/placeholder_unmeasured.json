@@ -1,0 +1,27 @@
+{
+    "placeholder": true,
+    "model": "UNMEASURED_PLACEHOLDER",
+    "hardware": "UNMEASURED_PLACEHOLDER",
+    "notes": "PLACEHOLDER ONLY. These Token Velocity numbers are invented so the control plane can start. They are not measurements for Llama-3.1-8B, Qwen-2.5-32B, or any other model/GPU pair. Replace every velocity with values measured on the target model and GPU before using TokenScale replica counts.",
+    "input_buckets": [256, 1024, 8192],
+    "output_buckets": [16, 128, 256, 384, 512],
+    "capacity_map": {
+        "input256_output16": 1000.0,
+        "input256_output128": 800.0,
+        "input256_output256": 600.0,
+        "input256_output384": 400.0,
+        "input256_output512": 200.0,
+        "input1024_output16": 1000.0,
+        "input1024_output128": 800.0,
+        "input1024_output256": 600.0,
+        "input1024_output384": 400.0,
+        "input1024_output512": 200.0,
+        "input8192_output16": 1000.0,
+        "input8192_output128": 800.0,
+        "input8192_output256": 600.0,
+        "input8192_output384": 400.0,
+        "input8192_output512": 200.0
+    },
+    "prefill": 1000,
+    "convertible_prefill": 800
+}

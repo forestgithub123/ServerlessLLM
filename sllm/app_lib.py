@@ -185,6 +185,22 @@ def create_app() -> FastAPI:
             "status": "cancelled",
         }
 
+    @app.get("/v1/pd_metrics")
+    async def pd_metrics(model: str):
+        if not model:
+            raise HTTPException(
+                status_code=400, detail="Missing model query parameter"
+            )
+        controller = ray.get_actor("controller")
+        if not controller:
+            raise HTTPException(
+                status_code=500, detail="Controller not initialized"
+            )
+        result = await controller.get_pd_metrics.remote(model)
+        if isinstance(result, dict) and result.get("error"):
+            raise HTTPException(status_code=404, detail=result["error"])
+        return result
+
     @app.get("/v1/models")
     async def get_models():
         logger.info("Attempting to retrieve the controller actor")

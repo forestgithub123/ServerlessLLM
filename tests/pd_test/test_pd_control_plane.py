@@ -94,11 +94,21 @@ async def test_pd_auto_scaler_concurrency_and_token_velocity():
     assert desired["convertible"] == 0
 
     config["policy"] = "token_velocity"
-    config["prefill"]["token_target"] = 50
-    config["decode"]["token_target"] = 20
+    config["capacity_profile"] = {
+        "placeholder": True,
+        "input_buckets": [256],
+        "output_buckets": [128],
+        "capacity_map": {"input256_output128": 20.0},
+        "prefill": 50.0,
+        "convertible_prefill": 40.0,
+    }
+    metrics["arrival_input_token_rate"] = 100.0
+    metrics["bucket_token_rates"] = {"input256_output128": 40.0}
+    metrics["now"] = 1.0
     desired = await pd_auto_scaler(metrics, config)
-    assert desired["prefill"] >= 3
-    assert desired["decode"] >= 3
+    assert desired["prefill"] == 2
+    assert desired["decode"] == 2
+    assert desired["convertible"] == 0
 
 
 def test_estimate_input_tokens():

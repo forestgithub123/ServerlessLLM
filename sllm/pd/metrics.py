@@ -20,6 +20,8 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any, Deque, Dict, List, Optional
 
+from sllm.pd.capacity import CapacityProfile, predict_request_type
+
 
 @dataclass
 class RequestStageMetrics:
@@ -72,6 +74,112 @@ def _delta(start: Optional[float], end: Optional[float]) -> Optional[float]:
     return max(0.0, end - start)
 
 
+class ArrivalTokenMeter:
+    """One-second arrival-time token counters used by TokenScale.
+
+    Official TokenScale adds tokens when a request arrives, then publishes
+    per-second rates on a one-second ticker. Burst detection reads the
+    still-open window, so a spike is visible before the second ends.
+    Decode buckets accumulate ``input_length + output_bucket``.
+    """
+
+    def __init__(
+        self,
+        profile: Optional[CapacityProfile] = None,
+        window_s: float = 1.0,
+    ):
+        self.profile = profile
+        self.window_s = float(window_s) if window_s > 0 else 1.0
+        self.window_start: Optional[float] = None
+        self.input_buffer = 0
+        self.request_buffer = 0
+        self.bucket_buffers: Dict[str, int] = {}
+        if profile is not None:
+            self.bucket_buffers = {key: 0 for key in profile.bucket_keys()}
+        self.input_token_rate = 0.0
+        self.request_rate = 0.0
+        self.bucket_token_rates: Dict[str, float] = {
+            key: 0.0 for key in self.bucket_buffers
+        }
+        self.last_request_time: Optional[float] = None
+        self.first_request_time: Optional[float] = None
+
+    def record_arrival(
+        self,
+        input_tokens: int,
+        output_length: int,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        now = time.time() if now is None else float(now)
+        self._roll(now)
+        if self.first_request_time is None:
+            self.first_request_time = now
+        self.last_request_time = now
+        input_tokens = max(int(input_tokens), 0)
+        self.input_buffer += input_tokens
+        self.request_buffer += 1
+        request_type = None
+        bucket_tokens = 0
+        if self.profile is not None:
+            request_type = predict_request_type(
+                self.profile, input_tokens, output_length
+            )
+            key = request_type.key()
+            bucket_tokens = int(request_type.input_length) + int(
+                request_type.output_bucket
+            )
+            self.bucket_buffers[key] = (
+                self.bucket_buffers.get(key, 0) + bucket_tokens
+            )
+        return {
+            "input_tokens": input_tokens,
+            "output_length": int(output_length),
+            "bucket_key": None if request_type is None else request_type.key(),
+            "bucket_tokens": bucket_tokens,
+            "current_input_tokens": self.input_buffer,
+        }
+
+    def snapshot(self, now: Optional[float] = None) -> Dict[str, Any]:
+        now = time.time() if now is None else float(now)
+        self._roll(now)
+        return {
+            "arrival_window_s": self.window_s,
+            "arrival_input_token_rate": self.input_token_rate,
+            "arrival_request_rate": self.request_rate,
+            "current_window_input_tokens": self.input_buffer,
+            "bucket_token_rates": dict(self.bucket_token_rates),
+            "last_request_time": self.last_request_time,
+            "first_request_time": self.first_request_time,
+        }
+
+    def _roll(self, now: float) -> None:
+        if self.window_start is None:
+            self.window_start = now
+            return
+        elapsed = now - self.window_start
+        if elapsed < self.window_s:
+            return
+        windows = int(elapsed / self.window_s)
+        # Publish the closed window, then drop any fully skipped seconds.
+        denom = self.window_s
+        self.input_token_rate = self.input_buffer / denom
+        self.request_rate = self.request_buffer / denom
+        self.bucket_token_rates = {
+            key: value / denom for key, value in self.bucket_buffers.items()
+        }
+        self.input_buffer = 0
+        self.request_buffer = 0
+        for key in list(self.bucket_buffers):
+            self.bucket_buffers[key] = 0
+        self.window_start += windows * self.window_s
+        if windows > 1:
+            self.input_token_rate = 0.0
+            self.request_rate = 0.0
+            self.bucket_token_rates = {
+                key: 0.0 for key in self.bucket_token_rates
+            }
+
+
 class PdMetricsCollector:
     """Sliding-window collector consumed by PD autoscaling hooks."""
 
@@ -82,6 +190,24 @@ class PdMetricsCollector:
         self.input_tokens_total = 0
         self.output_tokens_total = 0
         self.completed_requests = 0
+        self.arrival_meter = ArrivalTokenMeter()
+
+    def configure_arrival_meter(
+        self, profile: Optional[CapacityProfile], window_s: float = 1.0
+    ) -> None:
+        self.arrival_meter = ArrivalTokenMeter(
+            profile=profile, window_s=window_s
+        )
+
+    def record_arrival(
+        self,
+        input_tokens: int,
+        output_length: int,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        return self.arrival_meter.record_arrival(
+            input_tokens, output_length, now=now
+        )
 
     def start_request(
         self,
@@ -130,7 +256,7 @@ class PdMetricsCollector:
         input_tokens = sum(record.input_tokens for record in recent)
         output_tokens = sum(record.output_tokens for record in recent)
         elapsed = self.window_s if self.window_s > 0 else 1.0
-        return {
+        payload = {
             "window_s": self.window_s,
             "completed_requests": self.completed_requests,
             "inflight_requests": len(self.inflight),
@@ -140,3 +266,5 @@ class PdMetricsCollector:
             "output_token_rate": output_tokens / elapsed,
             "recent_requests": [record.to_dict() for record in recent[-32:]],
         }
+        payload.update(self.arrival_meter.snapshot(now=now))
+        return payload

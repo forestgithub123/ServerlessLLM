@@ -77,6 +77,7 @@ class InstanceHandle:
     bootstrap_host: Optional[str] = None
     bootstrap_port: Optional[int] = None
     inflight_tokens: int = 0
+    created_at: Optional[float] = None
 
     lock: asyncio.Lock = asyncio.Lock()
 

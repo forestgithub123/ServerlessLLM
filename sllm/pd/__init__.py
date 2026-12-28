@@ -17,14 +17,23 @@
 # ---------------------------------------------------------------------------- #
 from .autoscaler import pd_auto_scaler
 from .bootstrap import generate_bootstrap_room
+from .burst import check_prefill_capacity_exceed, decide_convertible_route
+from .capacity import load_capacity_profile, locate_bucket, predict_request_type
 from .metrics import PdMetricsCollector, RequestStageMetrics
 from .roles import InstanceRole, parse_instance_role
+from .tokenscale import TokenScaleRuntime
 
 __all__ = [
     "InstanceRole",
     "PdMetricsCollector",
     "RequestStageMetrics",
+    "TokenScaleRuntime",
+    "check_prefill_capacity_exceed",
+    "decide_convertible_route",
     "generate_bootstrap_room",
+    "load_capacity_profile",
+    "locate_bucket",
     "parse_instance_role",
     "pd_auto_scaler",
+    "predict_request_type",
 ]
